@@ -1,0 +1,112 @@
+# libtab
+
+Tabular storage in Plan 9 `ndb` syntax, with hashed, signed and encrypted cells
+backed by [Monocypher](https://monocypher.org/).
+
+Data on disk is plain attribute-value text. You can read a table with `cat`,
+search it with `grep`, and edit it in an editor; the library adds an in-memory
+row index, typed cells, and atomic commits on top of that format.
+
+```
+schema=users
+	col=name
+	col=uid
+	col=shell
+
+name=alice
+	uid=1000
+	shell=/bin/rc
+```
+
+## The data model
+
+A table is a **set of distinct rows in first normal form, keyed by the hash of
+the whole row**. Row identity is the content, not any one column.
+
+Two consequences are worth stating plainly, because they surprise people who
+expect a key-value map:
+
+- Adding a row that already exists is idempotent. Adding one that shares a
+  column value with an existing row but differs elsewhere creates a *second*
+  row: `{name=alice}` and `{name=alice, uid=1000}` are different rows.
+- `tab_search` returns **every** matching row. A caller that wants one picks
+  one; the library will not choose on its behalf.
+
+Removal works by collapsing a row onto the table's canonical nil row, so
+clearing a cell can legitimately fail when the result would collide with a row
+that already exists. The library refuses rather than silently merging two rows.
+
+## Cell types
+
+| Type | Storage |
+|------|---------|
+| plain | the text as written |
+| `HASHED` | BLAKE2b or Argon2id digest; the preimage is not recoverable |
+| `SIGNED` | body plus an Ed25519 signature, verified at load |
+| `ENCRYPTED` | AES-256-GCM ciphertext |
+
+Hashing, signing and verification all go through the bundled Monocypher.
+
+## Building
+
+Needs [plan9port](https://9fans.github.io/plan9port/) for `libndb` and the
+`9c`/`9l` wrappers.
+
+```sh
+mk              # build libtab.a
+mk test         # example-based tests
+mk prop         # property tests, using theft
+mk sanitize     # both suites under AddressSanitizer and UndefinedBehaviorSanitizer
+mk check        # all of the above
+```
+
+## Testing
+
+Three layers, because each catches what the others miss.
+
+**Example tests** (`tests/test_libtab.c`) cover behaviour someone thought to
+write down: round-trips, per-cell updates, nil semantics, schema rejection, and
+that the hash buckets actually grow.
+
+**Property tests** (`tests/prop_libtab.c`) run generated operation sequences
+against a model of what the table should contain, and shrink any failure to a
+minimal counterexample. This is where hash-table bugs live — a resize that
+drops rows, a rehash that loses a cell, a delete that unlinks the wrong entry.
+The example suite passed 25/25 while the property suite was still finding
+disagreements four operations long.
+
+**Sanitizers** run both suites under ASan and UBSan. A leak on an error path
+does not show up in a passing functional run.
+
+theft is vendored as source under `tests/vendor/theft` and built by `mk prop`;
+its archive is deliberately not committed, so it cannot drift from the sources
+beside it.
+
+## Bindings
+
+This repository is the C source of truth. The language bindings vendor a copy:
+
+- [go-libtab](https://github.com/kiljoy001/go-libtab) — cgo
+- py-libtab — CFFI
+
+When fixing something here, sync the copies rather than patching them
+separately. This repository exists because that did not happen: the Go and
+Python copies had gained a semantic-nil model, `tab_clear` and `tab_remove_row`
+that the original lacked, the original had gained bucket growth the others
+lacked, and a memory-leak fix existed in exactly one of the three.
+
+## Performance
+
+Row lookup is a hash on the canonical row bytes, with buckets that grow as the
+table does. Before that growth was added, a table built by `tab_create` kept
+its initial 16 buckets however many rows arrived:
+
+| rows | before | after |
+|-----:|-------:|------:|
+| 5,000 | 0.07 s | |
+| 20,000 | 4.52 s | 0.02 s |
+| 160,000 | 126.71 s | |
+
+The "before" column is from the measurements recorded alongside the fix; the
+20,000-row "after" figure is what `mk test` reports on this machine, and it is
+asserted by the test rather than left as a note.

@@ -1,0 +1,15 @@
+# Build output
+*.o
+*.a
+tests/test_libtab
+tests/test_libtab-asan
+tests/prop_libtab
+tests/prop_libtab-asan
+
+# theft is vendored as source; its build is produced by "mk prop".
+# Committing the archive is how a stale binary silently diverges from the
+# source next to it.
+tests/vendor/theft/build/
+
+# Test scratch
+*.tab
