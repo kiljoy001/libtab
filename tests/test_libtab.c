@@ -344,6 +344,148 @@ test_rejects_bad_schema(void)
 	remove(path);
 }
 
+/*
+ * Mutation cost of a full-table write.
+ *
+ * test_bucket_growth() only calls tab_add_row, so it exercises the bucket
+ * array but never the rehash path -- reverting the two row-lookup fixes
+ * leaves all its checks passing. A real writer sets cells too, and that is
+ * where the remaining quadratic term lived:
+ *
+ *   tab_rowmap_rehash() took an Ndbtuple* and walked t->rows[] to find its
+ *   owning TabRow, although every caller had that row already; and
+ *   tab_add_row() rescanned t->rows[] after a dedup that already matched
+ *   the row in its bucket.
+ *
+ * With bucket growth but neither lookup fix: 40k records 4.29 s, 80k
+ * 19.50 s, 160k 82.96 s. With both: 0.162 / 0.328 / 0.641 s.
+ *
+ * Mutation testing attributes almost all of that to the dedup rescan.
+ * Reverting it alone fails this check; reverting the rehash rescan alone
+ * does not, because tab_add_row appends to the end of t->rows[] and the
+ * scan finds a freshly added row immediately -- its O(nrows) worst case
+ * needs mutation of *old* rows, which no writer here does. The rehash fix
+ * is kept as insurance for callers that do, not because this measures it.
+ *
+ * Asserting scaling rather than absolute time. A wall-clock threshold is
+ * unreliable on a loaded machine -- an earlier version of this measurement
+ * produced a 3.27x ratio on correct code -- so the bound is deliberately
+ * loose. Quadratic gives ~4x for a 2x row count; anything under 3x is
+ * linear enough.
+ */
+static void
+test_set_scaling(void)
+{
+	Tab *t;
+	TabRow *r;
+	char key[32], *path = "/tmp/lt_setscale.tab";
+	int pass, i, n;
+	vlong start, small, big;
+	double ratio;
+	enum { Nsmall = 40000, Nbig = 80000 };
+
+	small = big = 0;
+	for(pass = 0; pass < 2; pass++){
+		n = pass == 0 ? Nsmall : Nbig;
+		t = fresh(path, 3);
+		if(t == nil){
+			ok(0, "create for set-scaling test");
+			return;
+		}
+		start = nsec();
+		for(i = 0; i < n; i++){
+			/* Reuse the head value across groups of rows. A
+			 * writer keyed on something coarser than the row --
+			 * sigil's store_commit keys every paragraph of a file
+			 * on the same path -- drives tab_add_row down its
+			 * dedup path, which is where the second rescan lived.
+			 * Unique keys never reach it. */
+			snprint(key, sizeof key, "k%d", i / 8);
+			r = tab_add_row(t, "k", key);
+			if(r == nil){
+				ok(0, "insert during set-scaling test");
+				tab_close(t);
+				remove(path);
+				return;
+			}
+			/* Two mutations per row: tab_set is what routes
+			 * through the row index, and the cost being guarded
+			 * here is per-set, not per-insert. */
+			tab_set(t, r, "c1", "x");
+			tab_set(t, r, "c2", "y");
+		}
+		if(pass == 0)
+			small = nsec() - start;
+		else
+			big = nsec() - start;
+		tab_close(t);
+		remove(path);
+	}
+
+	if(small <= 0){
+		ok(0, "set-scaling timing is usable");
+		return;
+	}
+	ratio = (double)big / (double)small;
+	ok(ratio < 3.0, "2x rows costs under 3x time with cell mutation");
+	print("\t%d->%d rows with 2 sets each: %.3f s -> %.3f s (%.2fx)\n",
+		Nsmall, Nbig, (double)small/1e9, (double)big/1e9, ratio);
+}
+
+/*
+ * Dedup must never insert a byte-identical row, however large the table.
+ *
+ * One duplicate is a complete failure, not a degraded index: tab_commit
+ * would write two rows for one logical record and tab_open would read them
+ * back as distinct.
+ *
+ * Re-add in reverse. Ascending order hides a broken rehash, because a
+ * stranded key tends to be revisited while its bucket is still the one it
+ * was stranded from -- a mutant that drops one bucket per resize yields
+ * ~15 duplicates in reverse and none ascending.
+ */
+static void
+test_dedup_after_growth(void)
+{
+	Tab *t;
+	TabIter *it;
+	char key[32], *path = "/tmp/lt_dedup.tab";
+	int i, before, after;
+	enum { Nrows = 8000 };
+
+	t = fresh(path, 2);
+	if(t == nil){
+		ok(0, "create for dedup test");
+		return;
+	}
+	for(i = 0; i < Nrows; i++){
+		snprint(key, sizeof key, "d%d", i);
+		tab_add_row(t, "k", key);
+	}
+	before = 0;
+	it = tab_iter(t);
+	while(tab_iter_next(it) != nil)
+		before++;
+	tab_iter_close(it);
+
+	for(i = Nrows - 1; i >= 0; i--){
+		snprint(key, sizeof key, "d%d", i);
+		tab_add_row(t, "k", key);
+	}
+	after = 0;
+	it = tab_iter(t);
+	while(tab_iter_next(it) != nil)
+		after++;
+	tab_iter_close(it);
+
+	ok(after == before, "re-adding every row inserts nothing");
+	if(after != before)
+		print("\t%d duplicates after re-add\n", after - before);
+
+	tab_close(t);
+	remove(path);
+}
+
 void
 main(void)
 {
@@ -354,6 +496,8 @@ main(void)
 	test_duplicate_rejected();
 	test_bucket_growth();
 	test_lookup_after_growth();
+	test_set_scaling();
+	test_dedup_after_growth();
 	test_rejects_bad_schema();
 
 	if(failures == 0)
