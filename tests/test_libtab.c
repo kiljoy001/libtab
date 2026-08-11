@@ -360,12 +360,16 @@ test_rejects_bad_schema(void)
  * With bucket growth but neither lookup fix: 40k records 4.29 s, 80k
  * 19.50 s, 160k 82.96 s. With both: 0.162 / 0.328 / 0.641 s.
  *
- * Mutation testing attributes almost all of that to the dedup rescan.
- * Reverting it alone fails this check; reverting the rehash rescan alone
- * does not, because tab_add_row appends to the end of t->rows[] and the
- * scan finds a freshly added row immediately -- its O(nrows) worst case
- * needs mutation of *old* rows, which no writer here does. The rehash fix
- * is kept as insurance for callers that do, not because this measures it.
+ * Mutation testing attributes all of the measurable gain to the dedup
+ * rescan. Reverting it alone fails this check; reverting the rehash rescan
+ * alone does not, and instrumenting the counter explains why:
+ * tab_rowmap_rehash_row() fires exactly *once* across a suite issuing
+ * 240,000 tab_set calls. tab_set only rehashes when a mutation changes the
+ * row's canonical hash, and filling cells on a row keyed by its head value
+ * does not. That mutant is equivalent for every workload here -- it
+ * modifies code that effectively never runs -- so no test catches it and
+ * none should. The rehash fix stays as insurance for callers that do
+ * mutate head values, not because anything here measures it.
  *
  * Asserting scaling rather than absolute time. A wall-clock threshold is
  * unreliable on a loaded machine -- an earlier version of this measurement
