@@ -18,6 +18,7 @@ LIB=libtab.a
 OFILES=\
 	tab_codec.$O\
 	tab_create.$O\
+	tab_emit.$O\
 	tab_error.$O\
 	tab_hashed.$O\
 	tab_iter.$O\
@@ -28,6 +29,8 @@ OFILES=\
 	tab_rowmap.$O\
 	tab_serialize.$O\
 	tab_signed.$O\
+	tab_text.$O\
+	tab_writer.$O\
 	monocypher.$O\
 	stub_9pclient.$O\
 	getrandom_compat.$O\
@@ -73,7 +76,7 @@ SAN='-fsanitize=address,undefined' '-fno-omit-frame-pointer' -g
 
 sanitize:V: $THEFT/build/libtheft.a
 	rm -f *.$O libtab-asan.a
-	$CC $SAN $CFLAGS tab_codec.c tab_create.c tab_error.c tab_hashed.c tab_iter.c tab_open.c tab_persist.c tab_row.c tab_rowmap.c tab_serialize.c tab_signed.c monocypher.c stub_9pclient.c getrandom_compat.c
+	$CC $SAN $CFLAGS tab_codec.c tab_create.c tab_emit.c tab_error.c tab_hashed.c tab_iter.c tab_open.c tab_persist.c tab_row.c tab_rowmap.c tab_serialize.c tab_signed.c tab_text.c tab_writer.c monocypher.c stub_9pclient.c getrandom_compat.c
 	$AR rvc libtab-asan.a *.$O
 	$CC $SAN $CFLAGS -o tests/test_libtab.$O tests/test_libtab.c
 	$LD $SAN -o tests/test_libtab-asan tests/test_libtab.$O libtab-asan.a

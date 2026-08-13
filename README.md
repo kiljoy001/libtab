@@ -1,11 +1,14 @@
 # libtab
 
+[![CI](https://github.com/kiljoy001/libtab/actions/workflows/ci.yml/badge.svg)](https://github.com/kiljoy001/libtab/actions/workflows/ci.yml)
+
 Tabular storage in Plan 9 `ndb` syntax, with hashed, signed and encrypted cells
 backed by [Monocypher](https://monocypher.org/).
 
 Data on disk is plain attribute-value text. You can read a table with `cat`,
 search it with `grep`, and edit it in an editor; the library adds an in-memory
-row index, typed cells, and atomic commits on top of that format.
+row index, typed cells, robust plain-text quoting, and atomic commits on top of
+that format.
 
 ```
 schema=users
@@ -40,12 +43,36 @@ that already exists. The library refuses rather than silently merging two rows.
 
 | Type | Storage |
 |------|---------|
-| plain | the text as written |
+| plain | ndb text; values with spaces are quoted, and values native ndb cannot carry safely use libtab text64 |
 | `HASHED` | BLAKE2b or Argon2id digest; the preimage is not recoverable |
 | `SIGNED` | body plus an Ed25519 signature, verified at load |
 | `ENCRYPTED` | AES-256-GCM ciphertext |
 
 Hashing, signing and verification all go through the bundled Monocypher.
+
+Plain cells use API text semantics: `tab_set(..., nil)` stores semantic nil,
+while the literal string `nil` is ordinary text.  Existing raw `nil` cells on
+disk still read as semantic nil; new literal `nil` values are encoded so they
+round-trip.
+
+## Streaming writes
+
+For bulk creation, `TabWriter` avoids materializing the whole table before the
+first byte reaches disk:
+
+```c
+w = tab_writer_create(path, "users", cols, ncols);
+tab_writer_add_row(w, "name", "alice");
+tab_writer_set(w, "uid", "1000");
+tab_writer_add_row(w, "name", "bob");   /* finalizes alice */
+tab_writer_commit(w);
+tab_writer_close(w);
+```
+
+`tab_writer_add_row` finalizes the previous row, so only the current row can be
+edited.  Finalized rows are streamed to a temp file and deduped by a 128-bit
+BLAKE2b hash of the canonical row bytes.  Commit fsyncs and renames the temp
+file over the target on POSIX builds.
 
 ## Building
 
@@ -65,8 +92,9 @@ mk check        # all of the above
 Three layers, because each catches what the others miss.
 
 **Example tests** (`tests/test_libtab.c`) cover behaviour someone thought to
-write down: round-trips, per-cell updates, nil semantics, schema rejection, and
-that the hash buckets actually grow.
+write down: round-trips, per-cell updates, nil semantics, text quoting,
+streaming-writer parity, schema rejection, and that the hash buckets actually
+grow.
 
 **Property tests** (`tests/prop_libtab.c`) run generated operation sequences
 against a model of what the table should contain, and shrink any failure to a

@@ -23,9 +23,9 @@ fi
 
 src=$(cd "$(dirname "$0")/.." && pwd)
 
-for f in tab_codec.c tab_create.c tab_error.c tab_hashed.c tab_iter.c \
+for f in tab_codec.c tab_create.c tab_emit.c tab_error.c tab_hashed.c tab_iter.c \
          tab_open.c tab_persist.c tab_row.c tab_rowmap.c tab_serialize.c \
-         tab_signed.c libtab.h tab_internal.h
+         tab_signed.c tab_text.c tab_writer.c libtab.h tab_internal.h
 do
     cp "$src/$f" "$dest/$f"
 done

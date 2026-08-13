@@ -65,6 +65,74 @@ fresh(char *path, int ncols)
 	return tab_create(path, "test", cols, ncols);
 }
 
+static int
+write_text_file(char *path, char *text)
+{
+	int fd;
+
+	remove(path);
+	fd = create(path, OWRITE, 0644);
+	if(fd < 0)
+		return -1;
+	if(write(fd, text, strlen(text)) != strlen(text)){
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	return 0;
+}
+
+static int
+count_matches(Tab *t, const char *col, const char *value)
+{
+	TabIter *it;
+	int n;
+
+	it = tab_search(t, col, value);
+	if(it == nil)
+		return -1;
+	n = 0;
+	while(tab_iter_next(it) != nil)
+		n++;
+	tab_iter_close(it);
+	return n;
+}
+
+static int
+files_equal(char *a, char *b)
+{
+	int fa, fb, same;
+	long na, nb;
+	char ba[8192], bb[8192];
+
+	fa = open(a, OREAD);
+	if(fa < 0)
+		return 0;
+	fb = open(b, OREAD);
+	if(fb < 0){
+		close(fa);
+		return 0;
+	}
+	same = 1;
+	for(;;){
+		na = read(fa, ba, sizeof ba);
+		nb = read(fb, bb, sizeof bb);
+		if(na != nb || na < 0 || nb < 0){
+			same = 0;
+			break;
+		}
+		if(na == 0)
+			break;
+		if(memcmp(ba, bb, na) != 0){
+			same = 0;
+			break;
+		}
+	}
+	close(fa);
+	close(fb);
+	return same;
+}
+
 /* A committed table must reload with the same cells. */
 static void
 test_roundtrip(void)
@@ -132,7 +200,7 @@ test_set_replaces_one_cell(void)
 	remove(path);
 }
 
-/* A missing cell and the literal "nil" are both semantically nil. */
+/* Missing cells and explicit nil cells are semantic nil. */
 static void
 test_nil_semantics(void)
 {
@@ -141,7 +209,7 @@ test_nil_semantics(void)
 	char *path = "/tmp/lt_nil.tab";
 
 	ok(tab_cell_is_nil(nil) != 0, "null pointer is nil");
-	ok(tab_cell_is_nil("nil") != 0, "literal nil is nil");
+	ok(tab_cell_is_nil("nil") == 0, "literal nil is ordinary text");
 	ok(tab_cell_is_nil("value") == 0, "ordinary value is not nil");
 
 	t = fresh(path, 3);
@@ -153,8 +221,227 @@ test_nil_semantics(void)
 	tab_set(t, r, "v", "set");
 	/* w is never set, so it reads as nil rather than empty. */
 	ok(tab_get(r, "w") == nil, "unset cell reads as nil");
+	ok(tab_set(t, r, "v", nil) == 0, "set nil cell");
+	ok(tab_get(r, "v") == nil, "explicit nil cell reads as nil");
 	tab_close(t);
 	remove(path);
+}
+
+/* Plain text values that native ndb cannot carry must round-trip. */
+static void
+test_text_values_roundtrip(void)
+{
+	struct {
+		char *key;
+		char *value;
+	} cases[] = {
+		{"space", "Divine Comedy"},
+		{"quote", "The Number \"e\""},
+		{"newline", "line one\nline two"},
+		{"literal-nil", "nil"},
+		{"nil", "head value can be nil"},
+		{"prefix", "__libtab_text64_v1:not-user-visible"},
+		{"hash", "#not-a-comment"},
+	};
+	Tab *t;
+	TabRow *r;
+	char *path = "/tmp/lt_text.tab";
+	int i, ncases;
+
+	t = fresh(path, 2);
+	if(t == nil){
+		ok(0, "create for text roundtrip");
+		return;
+	}
+	ncases = sizeof cases / sizeof cases[0];
+	for(i = 0; i < ncases; i++){
+		r = tab_add_row(t, "k", cases[i].key);
+		ok(r != nil, "add text row");
+		if(r != nil)
+			ok(tab_set(t, r, "v", cases[i].value) == 0,
+				"set text value");
+	}
+	r = tab_add_row(t, "k", "bare");
+	ok(r != nil, "add bare text row");
+
+	ok(tab_commit(t) == 0, "commit text values");
+	tab_close(t);
+
+	t = tab_open(path);
+	ok(t != nil, "reopen text values");
+	if(t == nil)
+		return;
+	for(i = 0; i < ncases; i++){
+		r = find(t, "k", cases[i].key);
+		ok(r != nil, "find text row after reopen");
+		if(r != nil)
+			okstr(tab_get(r, "v"), cases[i].value,
+				"text value survives commit");
+	}
+	ok(count_matches(t, "v", "nil") == 1,
+		"literal nil is searchable as text");
+	ok(count_matches(t, "v", nil) == 1,
+		"missing value is searchable as nil");
+	tab_close(t);
+	remove(path);
+}
+
+/* Existing files that wrote raw nil still load as semantic nil. */
+static void
+test_legacy_raw_nil_is_nil(void)
+{
+	Tab *t;
+	TabRow *r;
+	char *path = "/tmp/lt_legacy_nil.tab";
+	char *text =
+		"schema=test\n"
+		"\tcol=k\n"
+		"\tcol=v\n"
+		"\n"
+		"k=row\n"
+		"\tv=nil\n"
+		"\n";
+
+	if(write_text_file(path, text) < 0){
+		ok(0, "write legacy nil fixture");
+		return;
+	}
+	t = tab_open(path);
+	ok(t != nil, "open legacy nil fixture");
+	if(t == nil)
+		return;
+	r = find(t, "k", "row");
+	ok(r != nil, "find legacy nil row");
+	if(r != nil)
+		ok(tab_get(r, "v") == nil, "legacy raw nil reads as nil");
+	tab_close(t);
+	remove(path);
+}
+
+/* The streaming writer emits rows incrementally but must read back normally. */
+static void
+test_stream_writer_roundtrip(void)
+{
+	TabWriter *w;
+	Tab *t;
+	TabRow *r;
+	TabColSpec cols[3];
+	char *path = "/tmp/lt_writer.tab";
+
+	memset(cols, 0, sizeof cols);
+	cols[0].name = "k";
+	cols[1].name = "v";
+	cols[2].name = "w";
+
+	remove(path);
+	w = tab_writer_create(path, "test", cols, 3);
+	ok(w != nil, "create stream writer");
+	if(w == nil)
+		return;
+
+	ok(tab_writer_add_row(w, "k", "space") == 0, "writer add space row");
+	ok(tab_writer_set(w, "v", "Divine Comedy") == 0, "writer set space");
+	ok(tab_writer_set(w, "w", "nil") == 0, "writer set literal nil");
+
+	ok(tab_writer_add_row(w, "k", "quote") == 0, "writer add quote row");
+	ok(tab_writer_set(w, "v", "The Number \"e\"") == 0, "writer set quote");
+
+	ok(tab_writer_add_row(w, "k", "clear") == 0, "writer add clear row");
+	ok(tab_writer_set(w, "v", "gone") == 0, "writer set before clear");
+	ok(tab_writer_clear(w, "v") == 0, "writer clear value");
+
+	ok(tab_writer_add_row(w, "k", "space") == 0, "writer add duplicate row");
+	ok(tab_writer_set(w, "v", "Divine Comedy") == 0, "writer duplicate value");
+	ok(tab_writer_set(w, "w", "nil") == 0, "writer duplicate literal nil");
+
+	ok(tab_writer_commit(w) == 0, "writer commit");
+	tab_writer_close(w);
+
+	t = tab_open(path);
+	ok(t != nil, "open stream-written table");
+	if(t == nil)
+		return;
+
+	ok(count_matches(t, "k", "space") == 1, "writer deduped duplicate row");
+	r = find(t, "k", "space");
+	ok(r != nil, "find stream space row");
+	if(r != nil){
+		okstr(tab_get(r, "v"), "Divine Comedy", "stream value with space");
+		okstr(tab_get(r, "w"), "nil", "stream literal nil");
+	}
+	r = find(t, "k", "quote");
+	ok(r != nil, "find stream quote row");
+	if(r != nil)
+		okstr(tab_get(r, "v"), "The Number \"e\"", "stream value with quote");
+	r = find(t, "k", "clear");
+	ok(r != nil, "find stream clear row");
+	if(r != nil)
+		ok(tab_get(r, "v") == nil, "stream clear persisted as nil");
+
+	tab_close(t);
+	remove(path);
+}
+
+/* For the same successful row sequence, streaming output must match commit. */
+static void
+test_stream_writer_matches_tab_commit(void)
+{
+	Tab *t;
+	TabRow *r;
+	TabWriter *w;
+	TabColSpec cols[3];
+	char *oldpath = "/tmp/lt_writer_old.tab";
+	char *streampath = "/tmp/lt_writer_stream.tab";
+
+	memset(cols, 0, sizeof cols);
+	cols[0].name = "k";
+	cols[1].name = "v";
+	cols[2].name = "w";
+
+	remove(oldpath);
+	t = tab_create(oldpath, "test", cols, 3);
+	ok(t != nil, "create parity table");
+	if(t == nil)
+		return;
+	r = tab_add_row(t, "k", "space");
+	tab_set(t, r, "v", "Divine Comedy");
+	tab_set(t, r, "w", "nil");
+	r = tab_add_row(t, "k", "quote");
+	tab_set(t, r, "v", "The Number \"e\"");
+	tab_set(t, r, "w", "line one\nline two");
+	r = tab_add_row(t, "k", "nil");
+	tab_set(t, r, "v", "head value can be nil");
+	r = tab_add_row(t, "k", "clear");
+	tab_set(t, r, "v", "gone");
+	tab_clear(t, r, "v");
+	ok(tab_commit(t) == 0, "commit parity table");
+	tab_close(t);
+
+	remove(streampath);
+	w = tab_writer_create(streampath, "test", cols, 3);
+	ok(w != nil, "create parity writer");
+	if(w == nil){
+		remove(oldpath);
+		return;
+	}
+	tab_writer_add_row(w, "k", "space");
+	tab_writer_set(w, "v", "Divine Comedy");
+	tab_writer_set(w, "w", "nil");
+	tab_writer_add_row(w, "k", "quote");
+	tab_writer_set(w, "v", "The Number \"e\"");
+	tab_writer_set(w, "w", "line one\nline two");
+	tab_writer_add_row(w, "k", "nil");
+	tab_writer_set(w, "v", "head value can be nil");
+	tab_writer_add_row(w, "k", "clear");
+	tab_writer_set(w, "v", "gone");
+	tab_writer_clear(w, "v");
+	ok(tab_writer_commit(w) == 0, "commit parity writer");
+	tab_writer_close(w);
+
+	ok(files_equal(oldpath, streampath),
+		"stream writer output matches tab_commit output");
+	remove(oldpath);
+	remove(streampath);
 }
 
 /* tab_clear removes a cell; the row survives. */
@@ -496,6 +783,10 @@ main(void)
 	test_roundtrip();
 	test_set_replaces_one_cell();
 	test_nil_semantics();
+	test_text_values_roundtrip();
+	test_legacy_raw_nil_is_nil();
+	test_stream_writer_roundtrip();
+	test_stream_writer_matches_tab_commit();
 	test_clear_cell();
 	test_duplicate_rejected();
 	test_bucket_growth();
