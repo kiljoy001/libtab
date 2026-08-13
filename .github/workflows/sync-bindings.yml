@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 Scott J Guyton
+#
+# Push C changes into the bindings that vendor them.
+#
+# py-libtab and go-libtab each keep a copy of these sources in-tree,
+# because cgo and CFFI both need them there. scripts/sync-to.sh has always
+# existed to copy them across, and its own comment says "a copy that
+# drifts is what this repository was created to stop" -- but running it
+# was manual, so it drifted anyway.
+#
+# What that cost, concretely: the text-encoding fix and the streaming
+# writer landed here and py-libtab kept the old behaviour. A downstream
+# project worked around limits that no longer existed, and would have
+# corrupted data if the workarounds had been removed on the strength of
+# testing the C directly. The binding also failed to build once synced,
+# because vendor/build.sh has an explicit source list that the sync script
+# cannot know about -- three new files were undefined symbols.
+#
+# So this does two things the script alone cannot: it runs on every push,
+# and it opens a PR that runs the binding's own tests before anything is
+# merged. A sync that breaks the binding shows up as a red PR rather than
+# as a silent divergence discovered weeks later.
+
+name: sync-bindings
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '*.c'
+      - '*.h'
+      - 'scripts/sync-to.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    strategy:
+      # Not fail-fast: if one binding cannot take the change, the other
+      # should still get its PR rather than being blocked behind it.
+      fail-fast: false
+      matrix:
+        include:
+          - repo: kiljoy001/py-libtab
+            dest: vendor/libtab_c
+            # vendor/build.sh lists sources explicitly, so a new .c file
+            # here is an undefined symbol there until someone adds it.
+            note: |
+              If this PR fails to build, check `vendor/build.sh`'s
+              LIBTAB_OFILES against the files in `vendor/libtab_c` -- the
+              sync copies sources but cannot update that list.
+          - repo: kiljoy001/go-libtab
+            dest: clibtab
+            note: |
+              cgo compiles whatever .c files are in the package directory,
+              so a new source needs no list update -- but a new symbol may
+              still need a Go binding.
+
+    steps:
+      - name: Check out libtab
+        uses: actions/checkout@v4
+        with:
+          path: libtab
+
+      - name: Check out ${{ matrix.repo }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repo }}
+          path: binding
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Copy the C sources
+        run: |
+          cd libtab
+          sh scripts/sync-to.sh "$GITHUB_WORKSPACE/binding/${{ matrix.dest }}"
+
+      - name: Stop if nothing changed
+        id: diff
+        run: |
+          cd binding
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "the binding already matches; nothing to do"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat
+          fi
+
+      # A PR rather than a direct push: the binding's own CI runs on it,
+      # so a sync that breaks the build is visible before it lands. That
+      # is the whole point -- the C passing its tests says nothing about
+      # whether the binding still compiles against it.
+      - name: Open a pull request
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          path: binding
+          token: ${{ secrets.SYNC_TOKEN }}
+          branch: sync-libtab-c
+          delete-branch: true
+          commit-message: |
+            vendor: sync C sources from libtab@${{ github.sha }}
+
+            Automated by libtab's sync-bindings workflow.
+          title: "vendor: sync C sources from libtab"
+          body: |
+            Automated sync of the vendored C sources from
+            [libtab@${{ github.sha }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }}).
+
+            ${{ matrix.note }}
+
+            This PR exists rather than a direct push so this repository's
+            own tests run against the new sources before they land.
