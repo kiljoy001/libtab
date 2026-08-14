@@ -135,7 +135,7 @@ const char *tab_col_attr_internal(Tab *t, int col_idx, const char *key);
 
 /* Plain-text cell wire codec.  Native ndb quoting cannot represent
  * embedded double quotes or newlines, so row cells that need more than
- * ndb can express are carried under a libtab-owned base64 tag. */
+ * ndb can express are written with HTML-style entities. */
 int tab_text_decode_tuple(Ndbtuple *t);
 int tab_text_needs_encoding(const char *val);
 int tab_text_needs_quote(const char *val);

@@ -2,7 +2,7 @@
  * Shared ndb text emitter.
  *
  * tab_serialize writes into a growable memory buffer; tab_writer writes to a
- * temp file.  Both paths must use the same value quoting and libtab text64
+ * temp file.  Both paths must use the same value quoting and text-entity
  * rules, so the emission logic lives here behind a tiny write callback.
  */
 
@@ -42,6 +42,22 @@ emit_cell_value(TabEmitFn emit, void *arg, const char *val)
 		wire = tab_text_wire_encode(val);
 		if(wire == nil)
 			return -1;
+		if(tab_text_needs_quote(wire)){
+			if(emit_c(emit, arg, '"') < 0){
+				free(wire);
+				return -1;
+			}
+			if(emit_str(emit, arg, wire) < 0){
+				free(wire);
+				return -1;
+			}
+			if(emit_c(emit, arg, '"') < 0){
+				free(wire);
+				return -1;
+			}
+			free(wire);
+			return 0;
+		}
 		if(emit_str(emit, arg, wire) < 0){
 			free(wire);
 			return -1;

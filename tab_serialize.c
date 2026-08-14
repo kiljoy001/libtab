@@ -19,8 +19,8 @@
  * row's head is its first tuple in chain order; remaining tuples
  * indent with one '\t'.  Values that are empty strings emit as
  * `attr=` with nothing after.  Plain-text row values use native ndb
- * quoting when that is enough, and a private libtab text64 carrier
- * when native ndb cannot safely represent the bytes.
+ * quoting when that is enough, and HTML-style entities when native ndb
+ * cannot safely represent the bytes.
  *
  * Comments on disk are lost on round-trip — libndb's parser doesn't
  * preserve them.  Schemas with no rows still emit the schema= entry

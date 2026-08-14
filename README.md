@@ -43,7 +43,7 @@ that already exists. The library refuses rather than silently merging two rows.
 
 | Type | Storage |
 |------|---------|
-| plain | ndb text; values with spaces are quoted, and values native ndb cannot carry safely use libtab text64 |
+| plain | ndb text; values with spaces are quoted, and values native ndb cannot carry safely use HTML-style entities |
 | `HASHED` | BLAKE2b or Argon2id digest; the preimage is not recoverable |
 | `SIGNED` | body plus an Ed25519 signature, verified at load |
 | `ENCRYPTED` | AES-256-GCM ciphertext |
@@ -52,8 +52,11 @@ Hashing, signing and verification all go through the bundled Monocypher.
 
 Plain cells use API text semantics: `tab_set(..., nil)` stores semantic nil,
 while the literal string `nil` is ordinary text.  Existing raw `nil` cells on
-disk still read as semantic nil; new literal `nil` values are encoded so they
-round-trip.
+disk still read as semantic nil; new literal `nil` values are written as
+`n&#105;l` so they round-trip without becoming missing.  Literal double quotes
+are written as `&quot;`, newlines as `&#10;`, and ampersands as `&amp;`.
+The earlier `__libtab_text64_v1:` carrier remains supported for compatibility,
+but new files use entity escaping.
 
 ## Streaming writes
 

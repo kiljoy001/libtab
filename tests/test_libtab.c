@@ -133,6 +133,24 @@ files_equal(char *a, char *b)
 	return same;
 }
 
+static int
+file_contains(char *path, char *needle)
+{
+	int fd;
+	long n;
+	char buf[16384];
+
+	fd = open(path, OREAD);
+	if(fd < 0)
+		return 0;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if(n < 0)
+		return 0;
+	buf[n] = 0;
+	return strstr(buf, needle) != nil;
+}
+
 /* A committed table must reload with the same cells. */
 static void
 test_roundtrip(void)
@@ -241,6 +259,7 @@ test_text_values_roundtrip(void)
 		{"literal-nil", "nil"},
 		{"nil", "head value can be nil"},
 		{"prefix", "__libtab_text64_v1:not-user-visible"},
+		{"amp", "AT&T"},
 		{"hash", "#not-a-comment"},
 	};
 	Tab *t;
@@ -283,6 +302,17 @@ test_text_values_roundtrip(void)
 	ok(count_matches(t, "v", nil) == 1,
 		"missing value is searchable as nil");
 	tab_close(t);
+
+	ok(file_contains(path, "The Number &quot;e&quot;"),
+		"quote is written as readable entity");
+	ok(file_contains(path, "line one&#10;line two"),
+		"newline is written as readable entity");
+	ok(file_contains(path, "n&#105;l"),
+		"literal nil is written as readable entity");
+	ok(file_contains(path, "AT&amp;T"),
+		"ampersand is written as readable entity");
+	ok(file_contains(path, "__libtab_text64_v1&#58;not-user-visible"),
+		"legacy text64 prefix is escaped readably");
 	remove(path);
 }
 
@@ -314,6 +344,39 @@ test_legacy_raw_nil_is_nil(void)
 	ok(r != nil, "find legacy nil row");
 	if(r != nil)
 		ok(tab_get(r, "v") == nil, "legacy raw nil reads as nil");
+	tab_close(t);
+	remove(path);
+}
+
+/* The previous text64 escape hatch remains supported for compatibility. */
+static void
+test_legacy_text64_still_decodes(void)
+{
+	Tab *t;
+	TabRow *r;
+	char *path = "/tmp/lt_legacy_text64.tab";
+	char *text =
+		"schema=test\n"
+		"\tcol=k\n"
+		"\tcol=v\n"
+		"\n"
+		"k=row\n"
+		"\tv=__libtab_text64_v1:bGlidGFiLXRleHQtdjE6VGhlIE51bWJlciAiZSI=\n"
+		"\n";
+
+	if(write_text_file(path, text) < 0){
+		ok(0, "write legacy text64 fixture");
+		return;
+	}
+	t = tab_open(path);
+	ok(t != nil, "open legacy text64 fixture");
+	if(t == nil)
+		return;
+	r = find(t, "k", "row");
+	ok(r != nil, "find legacy text64 row");
+	if(r != nil)
+		okstr(tab_get(r, "v"), "The Number \"e\"",
+			"legacy text64 decodes");
 	tab_close(t);
 	remove(path);
 }
@@ -440,6 +503,12 @@ test_stream_writer_matches_tab_commit(void)
 
 	ok(files_equal(oldpath, streampath),
 		"stream writer output matches tab_commit output");
+	ok(file_contains(oldpath, "The Number &quot;e&quot;"),
+		"parity output writes quotes as entities");
+	ok(file_contains(oldpath, "line one&#10;line two"),
+		"parity output writes newlines as entities");
+	ok(file_contains(oldpath, "n&#105;l"),
+		"parity output writes literal nil as entity");
 	remove(oldpath);
 	remove(streampath);
 }
@@ -785,6 +854,7 @@ main(void)
 	test_nil_semantics();
 	test_text_values_roundtrip();
 	test_legacy_raw_nil_is_nil();
+	test_legacy_text64_still_decodes();
 	test_stream_writer_roundtrip();
 	test_stream_writer_matches_tab_commit();
 	test_clear_cell();
