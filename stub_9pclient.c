@@ -14,6 +14,8 @@
  */
 #include <u.h>
 #include <libc.h>
+
+#ifdef __GNUC__
 #include <9pclient.h>
 
 CFsys*
@@ -61,3 +63,4 @@ fsunmount(CFsys *fs)
 {
 	USED(fs);
 }
+#endif

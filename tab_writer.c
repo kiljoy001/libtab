@@ -2,8 +2,11 @@
  * Streaming writer for bulk table creation.
  *
  * The in-memory API keeps every row live until tab_commit serializes the
- * whole table.  TabWriter instead streams finalized rows to a temp file and
- * retains only a 128-bit row-content hash set for dedup plus the current row.
+ * whole table.  TabWriter instead streams finalized rows through Bio to the
+ * platform's publish target and retains only a 128-bit row-content hash set for
+ * dedup plus the current row.  On plan9port/POSIX this target is a temp file
+ * renamed at commit; on native Plan 9 it is the final path, matching
+ * tab_commit's truncate-and-write semantics there.
  */
 
 #include "tab_internal.h"
@@ -22,6 +25,9 @@ struct TabWriter {
 	char *path;
 	char *tmp;
 	int fd;
+	Biobuf bio;
+	int bio_active;
+	int direct;
 	TabSchema schema;
 	Ndbtuple *row;
 	uchar *hashes;	/* power-of-two slots, HashLen bytes each */
@@ -164,12 +170,13 @@ materialise_schema(TabWriter *w, const char *schema_name,
 }
 
 static char *
-make_tmp_path(const char *path)
+make_writer_path(const char *path, int *direct)
 {
 #ifdef __GNUC__
 	char *tmp;
 	int n;
 
+	*direct = 0;
 	n = strlen((char *)path) + 32;
 	tmp = malloc(n);
 	if(tmp == nil){
@@ -179,6 +186,7 @@ make_tmp_path(const char *path)
 	snprint(tmp, n, "%s.tmp.%d", path, (int)getpid());
 	return tmp;
 #else
+	*direct = 1;
 	return strdup((char *)path);
 #endif
 }
@@ -187,23 +195,18 @@ static int
 writer_emit(void *arg, const char *p, int n)
 {
 	TabWriter *w;
-	int off;
 	long m;
 
 	w = arg;
-	if(w == nil || w->fd < 0){
+	if(w == nil || w->fd < 0 || !w->bio_active){
 		tab_seterror("tab_writer: writer is closed");
 		return -1;
 	}
-	off = 0;
-	while(off < n){
-		m = write(w->fd, (void *)(p + off), n - off);
-		if(m <= 0){
-			w->failed = 1;
-			tab_seterror("tab_writer: write %s: %r", w->tmp);
-			return -1;
-		}
-		off += m;
+	m = Bwrite(&w->bio, (void *)p, n);
+	if(m != n){
+		w->failed = 1;
+		tab_seterror("tab_writer: write %s: %r", w->tmp);
+		return -1;
 	}
 	return 0;
 }
@@ -378,7 +381,7 @@ tab_writer_create(const char *path, const char *schema_name,
 	}
 	w->fd = -1;
 	w->path = strdup((char *)path);
-	w->tmp = make_tmp_path(path);
+	w->tmp = make_writer_path(path, &w->direct);
 	if(w->path == nil || w->tmp == nil){
 		tab_writer_close(w);
 		return nil;
@@ -393,6 +396,12 @@ tab_writer_create(const char *path, const char *schema_name,
 		tab_writer_close(w);
 		return nil;
 	}
+	if(Binit(&w->bio, w->fd, OWRITE) < 0){
+		tab_seterror("tab_writer_create: Binit %s: %r", w->tmp);
+		tab_writer_close(w);
+		return nil;
+	}
+	w->bio_active = 1;
 	if(tab_emit_schema(&w->schema, writer_emit, w) < 0 ||
 	   writer_emit(w, "\n", 1) < 0){
 		tab_writer_close(w);
@@ -554,6 +563,17 @@ tab_writer_commit(TabWriter *w)
 	}
 	if(flush_row(w) < 0)
 		return -1;
+	if(w->bio_active){
+		if(Bterm(&w->bio) < 0){
+			w->bio_active = 0;
+			w->failed = 1;
+			tab_seterror("tab_writer_commit: flush %s: %r", w->tmp);
+			close(w->fd);
+			w->fd = -1;
+			return -1;
+		}
+		w->bio_active = 0;
+	}
 #ifdef __GNUC__
 	if(fsync(w->fd) < 0){
 		w->failed = 1;
@@ -586,11 +606,15 @@ tab_writer_close(TabWriter *w)
 {
 	if(w == nil)
 		return;
+	if(w->bio_active){
+		Bterm(&w->bio);
+		w->bio_active = 0;
+	}
 	if(w->fd >= 0){
 		close(w->fd);
 		w->fd = -1;
 	}
-	if(!w->committed && w->tmp != nil)
+	if(!w->committed && !w->direct && w->tmp != nil)
 		remove(w->tmp);
 	if(w->row != nil)
 		ndbfree(w->row);

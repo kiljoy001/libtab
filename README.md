@@ -73,9 +73,11 @@ tab_writer_close(w);
 ```
 
 `tab_writer_add_row` finalizes the previous row, so only the current row can be
-edited.  Finalized rows are streamed to a temp file and deduped by a 128-bit
-BLAKE2b hash of the canonical row bytes.  Commit fsyncs and renames the temp
-file over the target on POSIX builds.
+edited.  Finalized rows stream through Bio and are deduped by a 128-bit BLAKE2b
+hash of the canonical row bytes.  On plan9port/POSIX builds, rows stream to a
+temp file that commit fsyncs and renames over the target.  On native Plan 9,
+rows stream directly to the target path, matching the core commit path's
+truncate-and-write behaviour.
 
 ## Building
 
@@ -88,6 +90,12 @@ mk test         # example-based tests
 mk prop         # property tests, using theft
 mk sanitize     # both suites under AddressSanitizer and UndefinedBehaviorSanitizer
 mk check        # all of the above
+```
+
+On native amd64 Plan 9, use the native toolchain explicitly:
+
+```sh
+mk 'CC=6c' 'LD=6l' 'AR=ar' 'O=6' test
 ```
 
 ## Testing

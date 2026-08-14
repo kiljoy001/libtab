@@ -5,8 +5,6 @@
  *
  *	mk test
  */
-#include <u.h>
-#include <libc.h>
 #include "tab_internal.h"
 
 static int failures;

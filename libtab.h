@@ -70,15 +70,18 @@ int tab_clear(Tab *t, TabRow *r, const char *col);
 int tab_remove_row(Tab *t, TabRow *r);
 
 /* Streaming writer for bulk table creation.  This is additive to the
- * in-memory Tab API: it writes finalized rows to a temporary file as the
- * caller advances, keeps only a row-hash dedup set plus the current row, and
- * atomically renames the temp file at commit.
+ * in-memory Tab API: it writes finalized rows through Bio as the caller
+ * advances and keeps only a row-hash dedup set plus the current row.  On
+ * plan9port/POSIX builds it streams to a temporary file and atomically renames
+ * that file at commit.  On native Plan 9 it streams directly to the target
+ * path, matching tab_commit's truncate-and-write persistence model.
  *
  * tab_writer_add_row() starts a new current row and finalizes the previous
  * one.  tab_writer_set() writes untyped/plain cells only, and
  * tab_writer_clear() only affects that current row.  A finalized row cannot
  * be revised.  Call tab_writer_commit() to publish the file;
- * tab_writer_close() frees resources and discards any uncommitted temp file. */
+ * tab_writer_close() frees resources and, when a temporary file is in use,
+ * discards any uncommitted temp file. */
 TabWriter *tab_writer_create(const char *path, const char *schema_name,
                              const TabColSpec *cols, int ncols);
 int tab_writer_add_row(TabWriter *w, const char *head_attr,

@@ -5,7 +5,8 @@
 #	mk test		build and run the test suite
 #	mk clean	remove objects and the archive
 #
-# Built with plan9port. On a native Plan 9 system use 9c/9l directly.
+# Built with plan9port by default.  On native amd64 Plan 9, override the tool
+# variables: mk 'CC=6c' 'LD=6l' 'AR=ar' 'O=6' test
 
 # plan9port supplies the C compiler wrappers; there is no $objtype here.
 CC=9c
@@ -25,7 +26,6 @@ OFILES=\
 	tab_open.$O\
 	tab_persist.$O\
 	tab_row.$O\
-	tab_rowmap.$O\
 	tab_rowmap.$O\
 	tab_serialize.$O\
 	tab_signed.$O\
@@ -91,6 +91,7 @@ check:V: test prop sanitize
 
 clean:V:
 	rm -f *.$O $LIB libtab-asan.a
+	rm -f *.6 tests/*.6
 	rm -f tests/*.$O tests/*.o
 	rm -f tests/test_libtab tests/test_libtab-asan
 	rm -f tests/prop_libtab tests/prop_libtab-asan

@@ -51,6 +51,12 @@
 // with this software.  If not, see
 // <https://creativecommons.org/publicdomain/zero/1.0/>
 
+#ifndef __GNUC__
+#ifndef MONO_PLAN9
+#define MONO_PLAN9
+#endif
+#endif
+
 #ifdef MONO_PLAN9
 #include <u.h>
 #include <libc.h>

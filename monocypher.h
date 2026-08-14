@@ -55,6 +55,12 @@
 #ifndef MONOCYPHER_H
 #define MONOCYPHER_H
 
+#ifndef __GNUC__
+#ifndef MONO_PLAN9
+#define MONO_PLAN9
+#endif
+#endif
+
 #ifdef MONO_PLAN9
 /* o9/9front userland: <u.h>/<libc.h> already included by the translation
  * unit.  Flat #ifdef-only block — 6c's cpp rejects "#if defined(...)". */
