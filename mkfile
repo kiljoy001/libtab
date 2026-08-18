@@ -67,7 +67,7 @@ $THEFT/build/libtheft.a:
 prop:V: $LIB $THEFT/build/libtheft.a
 	$CC $CFLAGS -o tests/shim.$O tests/shim.c
 	cc -std=c99 -g -O1 -I$THEFT/inc -Itests -c tests/prop_libtab.c -o tests/prop_libtab.o
-	cc -o tests/prop_libtab tests/prop_libtab.o tests/shim.$O $LIB $THEFT/build/libtheft.a -L/usr/local/plan9/lib -lndb -lbio -l9 -lpthread -lm
+	cc -o tests/prop_libtab tests/prop_libtab.o tests/shim.$O $LIB $THEFT/build/libtheft.a -L$PLAN9/lib -lndb -lbio -l9 -lpthread -lm
 	tests/prop_libtab
 
 # Both suites under AddressSanitizer and UndefinedBehaviorSanitizer. Leaks and
@@ -83,7 +83,7 @@ sanitize:V: $THEFT/build/libtheft.a
 	tests/test_libtab-asan
 	$CC $SAN $CFLAGS -o tests/shim.$O tests/shim.c
 	cc -std=c99 $SAN -O1 -I$THEFT/inc -Itests -c tests/prop_libtab.c -o tests/prop_libtab.o
-	cc $SAN -o tests/prop_libtab-asan tests/prop_libtab.o tests/shim.$O libtab-asan.a $THEFT/build/libtheft.a -L/usr/local/plan9/lib -lndb -lbio -l9 -lpthread -lm
+	cc $SAN -o tests/prop_libtab-asan tests/prop_libtab.o tests/shim.$O libtab-asan.a $THEFT/build/libtheft.a -L$PLAN9/lib -lndb -lbio -l9 -lpthread -lm
 	tests/prop_libtab-asan
 	rm -f *.$O libtab-asan.a
 
