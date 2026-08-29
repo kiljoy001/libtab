@@ -275,6 +275,10 @@ tab_set_signed(Tab *t, TabRow *r, const char *col,
 	memset(sig, 0, sizeof sig);
 	if(cell == nil)
 		return -1;
+	if(tab_check_cell_size(col, cell, "tab_set_signed") < 0){
+		free(cell);
+		return -1;
+	}
 	rc = mutate_cell(t, r->chain, col, cell);
 	free(cell);
 	return rc;

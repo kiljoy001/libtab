@@ -56,9 +56,12 @@ jobs:
           - repo: kiljoy001/go-libtab
             dest: clibtab
             note: |
-              cgo compiles whatever .c files are in the package directory,
-              so a new source needs no list update -- but a new symbol may
-              still need a Go binding.
+              cgo compiles the `c_libtab_*.c` shims in the package root,
+              NOT `clibtab/` -- each vendored source needs a one-line
+              `#include "clibtab/tab_<name>.c"` shim beside them or it is
+              an undefined reference at link time. `go build` can still
+              pass when one is missing; `go test` is what catches it.
+              A new symbol may also need a Go binding.
 
     steps:
       - name: Check out libtab

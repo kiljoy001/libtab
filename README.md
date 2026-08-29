@@ -46,9 +46,17 @@ that already exists. The library refuses rather than silently merging two rows.
 | plain | ndb text; values with spaces are quoted, and values native ndb cannot carry safely use HTML-style entities |
 | `HASHED` | BLAKE2b or Argon2id digest; the preimage is not recoverable |
 | `SIGNED` | body plus an Ed25519 signature, verified at load |
-| `ENCRYPTED` | AES-256-GCM ciphertext |
+| `ENCRYPTED` | XChaCha20-Poly1305 ciphertext, with a per-cell random nonce |
 
-Hashing, signing and verification all go through the bundled Monocypher.
+Hashing, signing, encryption and verification all go through the bundled
+Monocypher.  `ENCRYPTED` cells carry `ver | nonce | mac | ciphertext` in one
+base64 blob, so decryption needs the cell and the key and nothing else.
+
+Row identity hashes the ciphertext, because `tab_open` rebuilds the row index
+from on-disk text and never holds a key.  Encrypting the same plaintext twice
+therefore produces two distinct rows.  Callers wanting one logical row per
+secret should key the row on a plain or `HASHED` column and treat the encrypted
+cell as payload.
 
 Plain cells use API text semantics: `tab_set(..., nil)` stores semantic nil,
 while the literal string `nil` is ordinary text.  Existing raw `nil` cells on
@@ -57,6 +65,118 @@ disk still read as semantic nil; new literal `nil` values are written as
 are written as `&quot;`, newlines as `&#10;`, and ampersands as `&amp;`.
 The earlier `__libtab_text64_v1:` carrier remains supported for compatibility,
 but new files use entity escaping.
+
+## Encrypted cells
+
+Keys are raw bytes the caller supplies. libtab does not open key files, resolve
+symbolic principals, or derive keys from passwords — a schema column may carry
+`key=<name>` as a label for consumers to read via `tab_col_attr`, and libtab
+never interprets it.
+
+```c
+TabColSpec cols[2] = {
+	{ .name = "k" },
+	{ .name = "secret", .type = "ENCRYPTED" },
+};
+t = tab_create(path, "vault", cols, 2);
+r = tab_add_row(t, "k", "alice");
+
+tab_set_encrypted(t, r, "secret", (unsigned char*)"hunter2", 7, key);
+
+plain = tab_decrypt(r, "secret", key, &n);   /* caller frees */
+```
+
+`tab_decrypt` returns nil for both a wrong key and a tampered cell; the two are
+deliberately indistinguishable. Cells that are not tagged `encrypted:` are
+rejected by `tab_open` before they can reach `tab_decrypt` at all.
+
+Not AES-256-GCM, despite what an earlier draft of this file said: Monocypher
+ships no AES, and a second crypto dependency would defeat the point of bundling
+one. The 24-byte XChaCha nonce also matters here — cells are rewritten by
+callers libtab does not control, and a random 96-bit nonce would eventually
+repeat. At 192 bits, per-cell random nonces need no counter and no state.
+
+## Cell size limit
+
+`TabMaxCell` (7168) bounds the emitted line, and the setters refuse anything
+larger. This is a safety rather than a tuning knob: ndb parses one line at a
+time into an 8 KiB Bio buffer and treats an over-long line as a clean end of
+entry, so an oversized cell used to write to disk correctly and then vanish on
+reload — the row came back without it, and neither commit, open, nor
+`tab_lasterror` reported anything.
+
+The bound is on the *encoded* line, not the caller's string. Entity escaping
+expands `&` to `&amp;`, so 4,000 ampersands are 20,004 bytes on disk and are
+refused, while 4,000 ordinary characters are fine. Practical ceilings:
+
+| | limit |
+|---|---|
+| plain cell value | 7,164 bytes |
+| `ENCRYPTED` plaintext | 5,323 bytes |
+| `SIGNED` body | 5,301 bytes |
+| `HASHED` preimage | unbounded — the digest is fixed-size |
+
+Those are measured with a one-character column name; a longer name comes off
+the total byte for byte.
+
+Typed cells pay base64 (×4/3) plus their framing, which is why they land lower.
+
+The cap is not a limitation to work around. A value this large is a blob, and
+a blob belongs in a file with its path — or its `HASHED` digest — in the cell.
+Splitting one across continuation lines would change the on-disk format and put
+reassembly in front of every reader, to preserve a use the format was never
+for: a table you can read with `cat` and search with `grep` does not have 7 KB
+in a field.
+
+## Concurrent writers
+
+A commit is atomic — the POSIX path writes a temp file and renames it over
+the target — so no reader ever sees a half-written table. The read-modify-write
+cycle around it is not atomic, and that is where data goes missing:
+
+```
+A: tab_open ------------- tab_set ------------- tab_commit
+B:      tab_open ---- tab_set ---- tab_commit
+```
+
+B's commit renames over A's file. Without a check, A's commit then renames over
+B's, and B's work is gone with no error anywhere.
+
+libtab refuses instead. `tab_open` records the file's identity; `tab_commit`
+re-checks it and fails if anyone has written since:
+
+```
+tab_commit: users.tab changed since it was opened; another writer got there
+first -- tab_reload() to take their version, or commit to a different path
+```
+
+`tab_reload(t)` discards local changes and rereads the file, so the caller can
+reapply their edits on top of the other writer's version. Every `TabRow` from
+before the reload is invalid afterwards — re-find them.
+
+This is a compare-and-swap, not a lock, and deliberately so. A lock held only
+during commit would not help: both writers read before either wrote. Held from
+open to commit, it would span arbitrary caller code — including a human editing
+the file, which is the case this format exists to support. A version check
+costs nothing when uncontended, needs no lock file to leak on a crash, and
+catches the writer a lock cannot see: someone in `vi`.
+
+The identity is the qid path and version, mtime, and length together. On native
+Plan 9 `qid.vers` is a real version counter; under plan9port it degrades to
+second-granularity, so length carries same-second edits and the inode catches
+the rename every commit performs.
+
+Two caveats worth stating plainly:
+
+- **`tab_close` auto-commits when dirty**, and a stale handle's auto-commit is
+  refused — the changes are dropped rather than overwriting. That is the right
+  trade, but it is silent. Call `tab_commit` explicitly and handle the `-1` if
+  you need to know.
+- **The 9P path does none of this.** Serialising writers is the fileserver's
+  job, and a 9P server is a serialisation point by construction.
+
+There is no reader-side locking and no in-process mutex: a `Tab` handle is not
+safe to share across threads.
 
 ## Streaming writes
 

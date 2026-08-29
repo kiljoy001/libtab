@@ -23,9 +23,10 @@ fi
 
 src=$(cd "$(dirname "$0")/.." && pwd)
 
-for f in tab_codec.c tab_create.c tab_emit.c tab_error.c tab_hashed.c tab_iter.c \
-         tab_open.c tab_persist.c tab_row.c tab_rowmap.c tab_serialize.c \
-         tab_signed.c tab_text.c tab_writer.c libtab.h tab_internal.h
+for f in tab_codec.c tab_create.c tab_emit.c tab_encrypted.c tab_error.c \
+         tab_hashed.c tab_iter.c tab_open.c tab_persist.c tab_row.c \
+         tab_rowmap.c tab_serialize.c tab_signed.c tab_text.c tab_writer.c \
+         libtab.h tab_internal.h
 do
     cp "$src/$f" "$dest/$f"
 done
@@ -33,7 +34,7 @@ done
 # monocypher sits beside the sources here; some bindings keep it a level up.
 if [ ! -f "$dest/monocypher.h" ] && [ -f "$dest/../monocypher.h" ]; then
     sed -i 's|#include "monocypher.h"|#include "../monocypher.h"|' \
-        "$dest/tab_hashed.c" "$dest/tab_signed.c"
+        "$dest/tab_hashed.c" "$dest/tab_signed.c" "$dest/tab_encrypted.c"
     echo "adjusted monocypher include path for $dest"
 else
     cp "$src/monocypher.c" "$src/monocypher.h" "$dest/" 2>/dev/null || true
