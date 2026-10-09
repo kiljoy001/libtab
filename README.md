@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/kiljoy001/libtab/actions/workflows/ci.yml/badge.svg)](https://github.com/kiljoy001/libtab/actions/workflows/ci.yml)
 
-Tabular storage in Plan 9 `ndb` syntax, with hashed, signed and encrypted cells
+Tabular storage in Plan 9 `ndb` syntax, with hashed and signed cells
 backed by [Monocypher](https://monocypher.org/).
 
 Data on disk is plain attribute-value text. You can read a table with `cat`,
@@ -43,10 +43,9 @@ that already exists. The library refuses rather than silently merging two rows.
 
 | Type | Storage |
 |------|---------|
-| plain | ndb text; values with spaces are quoted, and values native ndb cannot carry safely use HTML-style entities |
+| plain | ndb text; values with spaces are quoted, and values native ndb cannot carry safely use HTML-style entities; encrypted values travel here as cat-able hex AEAD blobs (TEXT invariant) |
 | `HASHED` | BLAKE2b or Argon2id digest; the preimage is not recoverable |
 | `SIGNED` | body plus an Ed25519 signature, verified at load |
-| `ENCRYPTED` | AES-256-GCM ciphertext |
 
 Hashing, signing and verification all go through the bundled Monocypher.
 
@@ -109,7 +108,7 @@ grow.
 
 **Property tests** (`tests/prop_libtab.c`) run generated operation sequences
 against a model of what the table should contain, and shrink any failure to a
-minimal counterexample. This is where hash-table bugs live — a resize that
+minimal counterexample. This is where hash-table bugs live - a resize that
 drops rows, a rehash that loses a cell, a delete that unlinks the wrong entry.
 The example suite passed 25/25 while the property suite was still finding
 disagreements four operations long.
@@ -125,8 +124,8 @@ beside it.
 
 This repository is the C source of truth. The language bindings vendor a copy:
 
-- [go-libtab](https://github.com/kiljoy001/go-libtab) — cgo
-- py-libtab — CFFI
+- [go-libtab](https://github.com/kiljoy001/go-libtab) - cgo
+- py-libtab - CFFI
 
 When fixing something here, sync the copies rather than patching them
 separately. This repository exists because that did not happen: the Go and
