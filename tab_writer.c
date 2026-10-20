@@ -12,7 +12,7 @@
 #include "tab_internal.h"
 #include "monocypher.h"
 
-#ifdef __GNUC__
+#ifdef USE_POSIX
 extern int rename(const char *oldpath, const char *newpath);
 #endif
 
@@ -172,7 +172,7 @@ materialise_schema(TabWriter *w, const char *schema_name,
 static char *
 make_writer_path(const char *path, int *direct)
 {
-#ifdef __GNUC__
+#ifdef USE_POSIX
 	char *tmp;
 	int n;
 
@@ -574,7 +574,7 @@ tab_writer_commit(TabWriter *w)
 		}
 		w->bio_active = 0;
 	}
-#ifdef __GNUC__
+#ifdef USE_POSIX
 	if(fsync(w->fd) < 0){
 		w->failed = 1;
 		tab_seterror("tab_writer_commit: fsync %s: %r", w->tmp);
@@ -588,7 +588,7 @@ tab_writer_commit(TabWriter *w)
 		return -1;
 	}
 	w->fd = -1;
-#ifdef __GNUC__
+#ifdef USE_POSIX
 	if(rename(w->tmp, w->path) < 0){
 		w->failed = 1;
 		tab_seterror("tab_writer_commit: rename %s -> %s: %r",

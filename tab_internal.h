@@ -19,9 +19,9 @@
 #include <ndb.h>
 #include "libtab.h"
 
-#ifndef __GNUC__
+#ifndef _STDINT_H
 typedef u32int uint32_t;
-typedef uchar uint8_t;
+typedef u8int uint8_t;
 #endif
 
 /* A schema attribute: every `key=value` pair that appeared on the

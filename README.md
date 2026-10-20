@@ -45,7 +45,7 @@ that already exists. The library refuses rather than silently merging two rows.
 |------|---------|
 | plain | ndb text; values with spaces are quoted, and values native ndb cannot carry safely use HTML-style entities; encrypted values travel here as cat-able hex AEAD blobs (TEXT invariant) |
 | `HASHED` | BLAKE2b or Argon2id digest; the preimage is not recoverable |
-| `SIGNED` | body plus an Ed25519 signature, verified at load |
+| `SIGNED` | body plus a Monocypher EdDSA-BLAKE2b signature, verified at load |
 
 Hashing, signing and verification all go through the bundled Monocypher.
 

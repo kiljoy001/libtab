@@ -7,7 +7,7 @@
  *
  * Two base64 segments separated by an inner colon, inside the
  * `signed:` tag.  Body is the signed bytes; sig is the 64-byte
- * Ed25519 signature.  Encoding both halves separately preserves the
+ * Monocypher EdDSA-BLAKE2b signature. Encoding both halves separately preserves the
  * "spot-checkable with `base64 -d` at each segment" property from
  * the design doc.
  *
@@ -17,7 +17,7 @@
  * `signer=<name>` purely as a label for consumers to read via
  * tab_col_attr() — libtab never interprets it.
  *
- * Crypto: monocypher Ed25519 (crypto_eddsa_sign / crypto_eddsa_check).
+ * Crypto: Monocypher EdDSA-BLAKE2b (crypto_eddsa_sign / crypto_eddsa_check).
  * Secret key is monocypher's 64-byte combined seed+pubkey form;
  * public key is the 32-byte point.
  *

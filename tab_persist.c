@@ -26,7 +26,7 @@
  */
 
 #include "tab_internal.h"
-#ifdef __GNUC__
+#ifdef USE_POSIX
 #include <9pclient.h>
 
 /* POSIX rename(2) — not declared in plan9port's libc.h, so we
@@ -40,7 +40,7 @@ extern int rename(const char *oldpath, const char *newpath);
 static int
 posix_write_atomic(const char *path, const char *bytes, int n)
 {
-#ifdef __GNUC__
+#ifdef USE_POSIX
 	char tmp[1024];
 	int fd;
 	long written;
@@ -104,7 +104,7 @@ posix_write_atomic(const char *path, const char *bytes, int n)
 static int
 ninep_write(const char *dial, const char *path, const char *bytes, int n)
 {
-#ifdef __GNUC__
+#ifdef USE_POSIX
 	CFsys *fs;
 	CFid *fid;
 	long written;

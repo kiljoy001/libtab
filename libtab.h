@@ -216,14 +216,14 @@ int tab_set_hashed_argon2id(Tab *t, TabRow *r, const char *col,
 int tab_verify_hash(TabRow *r, const char *col,
                     const unsigned char *preimage, int n);
 
-/* SIGNED column type — tamper-evident body + Ed25519 signature.
+/* SIGNED column type — tamper-evident body + Monocypher EdDSA-BLAKE2b signature.
  *
  *   tab_set_signed     — sign `body` with `signer_sk` (monocypher's
  *                         64-byte combined seed+pubkey form) and
  *                         store the cell as
  *                         `signed:<b64-body>:<b64-sig>`.
  *   tab_verify_signed  — decode the cell, check the signature against
- *                         `signer_pk` (32-byte Ed25519 point), return
+ *                         `signer_pk` (32-byte EdDSA public point), return
  *                         the body bytes on success (caller frees).
  *
  * Keys are raw bytes.  Libtab does not open key files, resolve
